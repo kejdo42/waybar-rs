@@ -1,0 +1,4 @@
+{
+  "output": "OUT-3",
+  "include": "tests/config/include-multi-3-0.json"
+}

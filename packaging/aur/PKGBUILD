@@ -1,0 +1,81 @@
+# Maintainer: kejdo42 <kejdo42@users.noreply.github.com>
+pkgname=waybar-rs
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Waybar-compatible status bar for X11, written in Rust (unofficial port)"
+arch=('x86_64')
+url="https://github.com/kejdo42/waybar-rs"
+license=('MIT')
+provides=('waybar')
+conflicts=('waybar' 'waybar-git')
+depends=(
+  'fontconfig'
+  'gcc-libs'
+  'glib2'
+  'glibc'
+  'libpipewire'
+  'libpulse'
+  'systemd-libs'
+)
+makedepends=('clang' 'git' 'pkgconf' 'rust' 'scdoc')
+optdepends=(
+  'bluez: bluetooth module'
+  'iproute2: network module'
+  'iw: wireless interface detection'
+  'jack: jack module (provided by pipewire-jack or jack2)'
+  'playerctl: mediaplayer.py MPRIS helper'
+  'power-profiles-daemon: power-profiles-daemon module'
+  'python: mediaplayer.py helper runtime'
+  'python-dbus: mediaplayer.py D-Bus helper'
+  'python-gobject: mediaplayer.py GLib/Playerctl helper'
+  'ttf-font-awesome: default icon font'
+  'ttf-nerd-fonts-symbols: Nerd Font icons'
+  'upower: battery and upower modules'
+)
+backup=('etc/xdg/waybar/config.jsonc' 'etc/xdg/waybar/style.css')
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname"
+  cargo build --release --locked --package waybar-rs
+  mkdir -p build/man
+  local f name
+  for f in man/*.scd; do
+    name=$(basename "$f" .scd)
+    scdoc < "$f" > "build/man/$name"
+  done
+}
+
+package() {
+  cd "$pkgname"
+
+  install -Dm755 target/release/waybar-rs "$pkgdir/usr/bin/waybar-rs"
+  ln -s waybar-rs "$pkgdir/usr/bin/waybar"
+
+  install -Dm644 resources/config.jsonc "$pkgdir/etc/xdg/waybar/config.jsonc"
+  install -Dm644 resources/style.css "$pkgdir/etc/xdg/waybar/style.css"
+
+  install -Dm644 resources/waybar-rs.service "$pkgdir/usr/lib/systemd/user/waybar-rs.service"
+  ln -s waybar-rs.service "$pkgdir/usr/lib/systemd/user/waybar.service"
+
+  install -Dm644 resources/waybar-rs.desktop "$pkgdir/usr/share/applications/waybar-rs.desktop"
+
+  install -Dm755 resources/custom_modules/mediaplayer.py \
+    "$pkgdir/usr/share/waybar/custom_modules/mediaplayer.py"
+  install -Dm644 resources/custom_modules/power_menu.xml \
+    "$pkgdir/usr/share/waybar/custom_modules/power_menu.xml"
+
+  local page section
+  for page in build/man/*; do
+    section="${page##*.}"
+    install -d "$pkgdir/usr/share/man/man$section"
+    gzip -9nc "$page" > "$pkgdir/usr/share/man/man$section/$(basename "$page").gz"
+    chmod 644 "$pkgdir/usr/share/man/man$section/$(basename "$page").gz"
+  done
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$pkgname/CHANGELOG.md"
+}

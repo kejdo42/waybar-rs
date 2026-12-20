@@ -1,0 +1,14 @@
+/target
+/engine/target
+/.test-configs
+/backups
+/pkg
+/packaging/aur/src
+/packaging/aur/pkg
+*.pkg.tar.*
+__pycache__/
+*.py[cod]
+*.orig
+*.rej
+*.swp
+.DS_Store

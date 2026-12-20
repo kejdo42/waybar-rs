@@ -1,0 +1,98 @@
+[package]
+name = "waybar-rs"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.89"
+authors = ["kejdo42"]
+description = "Waybar-compatible status bar for X11, written in Rust (unofficial port)"
+repository = "https://github.com/kejdo42/waybar-rs"
+homepage = "https://github.com/kejdo42/waybar-rs"
+readme = "README.md"
+license = "MIT"
+keywords = ["waybar", "status-bar", "x11", "desktop", "css"]
+categories = ["command-line-utilities", "gui"]
+publish = false
+
+[lib]
+name = "waybar"
+path = "src/lib.rs"
+
+[[bin]]
+name = "waybar-rs"
+path = "src/main.rs"
+
+[workspace]
+members = ["engine"]
+resolver = "3"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "allow"
+missing_debug_implementations = "allow"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+# Safety-critical lints stay hard errors.
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+missing_safety_doc = "deny"
+allow_attributes_without_reason = "deny"
+map_err_ignore = "deny"
+
+# Keep the default `clippy::all` set as warnings; opt into a few additional
+# restriction/perf checks that the codebase satisfies cleanly.
+dbg_macro = "warn"
+todo = "warn"
+wildcard_imports = "warn"
+
+# The module tree mirrors upstream Waybar structure and arithmetic closely;
+# these style/perf lints fire on intentional parity code and are allowed so
+# `clippy -D warnings` stays a meaningful gate for real issues.
+too_many_arguments = "allow"
+type_complexity = "allow"
+module_inception = "allow"
+manual_checked_ops = "allow"
+match_like_matches_macro = "allow"
+if_same_then_else = "allow"
+field_reassign_with_default = "allow"
+explicit_counter_loop = "allow"
+unnecessary_sort_by = "allow"
+arc_with_non_send_sync = "allow"
+unnecessary_filter_map = "allow"
+reserve_after_initialization = "allow"
+redundant_locals = "allow"
+match_single_binding = "allow"
+useless_conversion = "allow"
+redundant_guards = "allow"
+collapsible_match = "allow"
+manual_c_str_literals = "allow"
+ptr_arg = "allow"
+
+[dependencies]
+waybar-engine = { path = "engine" }
+glib = "0.20"
+gio = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["unstable-locales"] }
+clap = { version = "4", features = ["derive"] }
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+thiserror = "2"
+regex = "1"
+glob = "0.3"
+libc = "0.2"
+unicode-width = "0.2"
+dirs = "6"
+libudev-sys = "0.1"
+libpulse-binding = "2.29"
+pipewire = "0.10.1"
+x11rb = { version = "0.14.0", features = ["xkb", "shape", "dpms", "randr"] }

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Waybar-rs
+GenericName=Status Bar
+Comment=Waybar-compatible status bar for X11
+Exec=/usr/bin/waybar-rs
+TryExec=/usr/bin/waybar-rs
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

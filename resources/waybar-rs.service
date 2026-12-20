@@ -1,0 +1,14 @@
+[Unit]
+Description=waybar-rs X11 status bar
+Documentation=man:waybar-rs(1) https://github.com/kejdo42/waybar-rs
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/waybar-rs
+ExecReload=/bin/kill -SIGUSR2 $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,14 @@
+waybar-rs is an independent, unofficial Rust/X11 port derived from Waybar:
+
+  Upstream project:   https://github.com/Alexays/Waybar
+  Upstream commit:    b4f03e633b4dafd902034db31e079cd9b3f182b2
+  Upstream version:   0.16.0
+  Upstream copyright: Copyright (c) 2025 Alex
+  Upstream license:   MIT
+
+Portions of `man/`, `resources/`, and `protocol/` are derived from upstream
+Waybar and remain under the MIT license. The in-tree rendering engine
+(`engine/`) and X11 backend are original to this project and are also MIT
+licensed.
+
+This project is not affiliated with or endorsed by the Waybar maintainers.
