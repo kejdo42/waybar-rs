@@ -7,9 +7,10 @@ waybar - configuration file for waybar-rs
 # DESCRIPTION
 
 This manual documents the Waybar-compatible configuration read by
-*waybar-rs*(1), an unofficial X11-first Rust port of Waybar. Configuration keys
-match upstream Waybar unless noted in *waybar-rs*(1); Wayland-only options and
-modules that have no X11 equivalent are disabled or aliased when running on X11.
+*waybar-rs*(1), an unofficial Rust port of Waybar for X11 and Wayland.
+Configuration keys match upstream Waybar unless noted in *waybar-rs*(1);
+Wayland-only options and modules that have no backend equivalent are disabled
+or aliased on X11, and X11-only options are ignored on Wayland.
 
 The configuration uses the JSONC file format and is named *config* or *config.jsonc*.
 

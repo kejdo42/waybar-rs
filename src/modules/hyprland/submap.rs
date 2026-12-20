@@ -1,14 +1,17 @@
-// hyprland/submap — active Hyprland submap label.
-//
-// There is no Hyprland IPC on the X11 target, so no submap events arrive.
-// The module still honours `always-on` / `default-submap` and renders the
-// configured default submap (or the configured icon for it) in that mode.
+//! hyprland/submap — active Hyprland submap label.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use crate::a_label::ALabel;
 use crate::a_module::{AModuleBase, IModule, ModuleEvent};
+use crate::modules::hyprland::backend::{Backend, EventCallback, EVENT_RECONNECT};
 use crate::util::format::{format as format_args, ArgStore};
+
+enum SubmapMessage {
+    Name(String),
+    Reconnect,
+}
 
 pub struct HyprlandSubmap {
     label_base: ALabel,
@@ -18,6 +21,8 @@ pub struct HyprlandSubmap {
     always_on: bool,
     default_submap: String,
     icons: HashMap<String, String>,
+    pending: Arc<Mutex<Vec<SubmapMessage>>>,
+    registration_ids: Vec<usize>,
 }
 
 /// Mirrors upstream `Submap::setSubmap`: the icon is resolved from the
@@ -66,12 +71,48 @@ impl HyprlandSubmap {
             always_on,
             default_submap,
             icons,
+            pending: Arc::new(Mutex::new(Vec::new())),
+            registration_ids: Vec::new(),
         };
-        // `initSubmap` on a compositor with no active submap yields an empty
-        // name, which `set_submap` replaces with `default-submap` when
-        // `always-on` is enabled.
-        module.set_submap("");
+        module.refresh_from_ipc();
+        let ipc = Backend::instance();
+        let dp = module.label_base.base.dp.clone();
+        let pending = Arc::clone(&module.pending);
+        let callback: EventCallback = Arc::new(move |event| {
+            if event == EVENT_RECONNECT {
+                pending.lock().unwrap().push(SubmapMessage::Reconnect);
+                dp.emit();
+                return;
+            }
+            if let Some((name, payload)) = event.split_once(">>") {
+                if name == "submap" {
+                    pending
+                        .lock()
+                        .unwrap()
+                        .push(SubmapMessage::Name(payload.to_string()));
+                    dp.emit();
+                }
+            }
+        });
         module
+            .registration_ids
+            .push(ipc.register("submap", Arc::clone(&callback)));
+        module
+            .registration_ids
+            .push(ipc.register(EVENT_RECONNECT, callback));
+        module
+    }
+
+    pub fn refresh_from_ipc(&mut self) {
+        let ipc = Backend::instance();
+        let mut name = ipc
+            .query("submap")
+            .map(|value| value.trim().to_string())
+            .unwrap_or_default();
+        if name == "default" || name == "unknown request" {
+            name.clear();
+        }
+        self.set_submap(&name);
     }
 
     pub fn set_submap(&mut self, name: &str) {
@@ -117,6 +158,13 @@ impl IModule for HyprlandSubmap {
     }
 
     fn update(&mut self) {
+        let messages = std::mem::take(&mut *self.pending.lock().unwrap());
+        for message in messages {
+            match message {
+                SubmapMessage::Name(name) => self.set_submap(&name),
+                SubmapMessage::Reconnect => self.refresh_from_ipc(),
+            }
+        }
         self.update_inner();
     }
 
@@ -128,6 +176,15 @@ impl IModule for HyprlandSubmap {
 
     fn handle_toggle(&mut self, event: ModuleEvent) -> bool {
         self.label_base.handle_toggle(event)
+    }
+}
+
+impl Drop for HyprlandSubmap {
+    fn drop(&mut self) {
+        let ipc = Backend::instance();
+        for id in self.registration_ids.drain(..) {
+            ipc.unregister(id);
+        }
     }
 }
 
@@ -145,8 +202,6 @@ mod tests {
         .collect();
         let (submap, icon) = resolve_submap(&icons, "", true, "Default");
         assert_eq!(submap, "Default");
-        // Upstream looks up the icon for the empty incoming name, not the
-        // substituted default submap.
         assert_eq!(icon, "");
 
         let (submap, icon) = resolve_submap(&icons, "special", true, "Default");

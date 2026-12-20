@@ -64,8 +64,9 @@ pub const X11_COMPATIBLE_MODULES: [&str; 38] = [
     "wwan",
 ];
 
-/// Wayland-only keys upstream; excluded unless an X11 replacement is
-/// implemented. Listed for registry completeness and aliasing.
+/// Wayland-only keys upstream. The native Hyprland modules listed here are
+/// dispatched by explicit factory arms; the remaining entries are disabled
+/// unless a native replacement is implemented. Kept for registry parity.
 pub const WAYLAND_ONLY_MODULES: [&str; 31] = [
     "sway/mode",
     "sway/workspaces",
@@ -355,9 +356,35 @@ impl<'a> Factory<'a> {
                 &cfg,
                 self.vertical,
             ))),
-            "windowcount" | "hyprland/windowcount" => Some(Box::new(
-                crate::x11::windowcount::WindowCount::new(&id, &cfg),
+            "windowcount" => Some(Box::new(crate::x11::windowcount::WindowCount::new(
+                &id, &cfg,
+            ))),
+            "hyprland/windowcount" => Some(Box::new(
+                crate::modules::hyprland::windowcount::WindowCount::new(
+                    &id,
+                    &cfg,
+                    &self.output_name,
+                ),
             )),
+            "hyprland/window" => Some(Box::new(crate::modules::hyprland::window::Window::new(
+                &id,
+                &cfg,
+                &self.output_name,
+            ))),
+            "hyprland/language" => Some(Box::new(
+                crate::modules::hyprland::language::Language::new(&id, &cfg),
+            )),
+            "hyprland/workspaces" => {
+                let output_name = self.output_name.clone();
+                Some(Box::new(
+                    crate::modules::hyprland::workspaces::Workspaces::new(
+                        &id,
+                        &cfg,
+                        self.vertical,
+                        &output_name,
+                    ),
+                ))
+            }
             "load" => Some(Box::new(crate::modules::load::Load::new(&id, &cfg))),
             "privacy" => {
                 let orientation = if self.vertical {

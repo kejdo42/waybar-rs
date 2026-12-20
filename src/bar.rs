@@ -19,6 +19,9 @@ use crate::util::module_registry;
 use crate::util::safe_signal::SafeSignal;
 use crate::util::window_registry;
 use waybar_engine::dom::Axis;
+use waybar_engine::surface::wayland::{
+    WaylandLayer, WaylandLayerConfig, WaylandPosition, WaylandSurfaceOptions,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Position {
@@ -180,6 +183,8 @@ pub struct Bar {
 
     width_: i32,
     height_: i32,
+    configured_width_: u32,
+    configured_height_: u32,
     margins_: BarMargins,
     passthrough_: bool,
     last_mode_: String,
@@ -319,6 +324,7 @@ impl Bar {
             output.width.max(1) as u32,
             output.height.max(1) as u32,
         );
+        base_window.doc().set_output_name(&output.name);
         base_window.set_title("waybar");
         base_window.set_widget_name("waybar");
         base_window.set_decorated(false);
@@ -363,8 +369,10 @@ impl Bar {
             right.set_spacing(spacing);
         }
 
-        let width_ = json_u32(&config, "width").unwrap_or(0) as i32;
-        let height_ = json_u32(&config, "height").unwrap_or(0) as i32;
+        let configured_width_ = json_u32(&config, "width").unwrap_or(0);
+        let configured_height_ = json_u32(&config, "height").unwrap_or(0);
+        let width_ = configured_width_ as i32;
+        let height_ = configured_height_ as i32;
 
         // Wayland-only bar keys. `blur` requests a wlroots blur region and
         // `ipc`/`modifier-reset` drive the Sway bar IPC client. X11 has no
@@ -460,6 +468,8 @@ impl Bar {
             window_id,
             width_,
             height_,
+            configured_width_,
+            configured_height_,
             margins_,
             passthrough_: false,
             last_mode_: MODE_DEFAULT.to_string(),
@@ -539,11 +549,12 @@ impl Bar {
         // `box_.add(box_)`. We attach `box_` itself as the window child.
         self.window.set_child(Some(&self.box_));
 
-        // `enable-bar-scroll`: scroll anywhere on the bar cycles workspaces.
-        // Capture phase lets the module opt in before child widgets consume
-        // the event; modules that do not opt in leave propagation untouched.
+        // `enable-bar-scroll`: scroll on the bar background cycles
+        // workspaces. Bubble-phase (not capture) so a hovered module's own
+        // scroll handler gets first refusal, matching upstream's window-level
+        // scroll-event connection.
         let modules_for_bar_scroll = Rc::clone(&self.modules_all);
-        self.window.on_scroll_capture(move |_w, dx, dy, _x, _y| {
+        self.window.on_scroll(move |_w, dx, dy, _x, _y| {
             let smooth = dx.fract() != 0.0 || dy.fract() != 0.0;
             let modules = modules_for_bar_scroll.borrow();
             for module in modules.iter() {
@@ -580,6 +591,29 @@ impl Bar {
             mode.exclusive,
             &self.output,
         );
+        if waybar_engine::surface::wayland::available() {
+            let layer_config = self.wayland_layer_config(mode);
+            let options = WaylandSurfaceOptions {
+                width: geometry.width,
+                height: geometry.height,
+                layer_config,
+                output_name: Some(self.output.name.clone()),
+                namespace: if self.name_class.is_empty() {
+                    "waybar".to_string()
+                } else {
+                    self.name_class.clone()
+                },
+                input_passthrough: self.passthrough_,
+            };
+            match waybar_engine::surface::wayland::WaylandSurface::new_with_options(options) {
+                Ok(surface) => {
+                    self.window.attach_surface(surface);
+                    self.apply_mode(mode);
+                }
+                Err(error) => log::error!("Failed to create Wayland surface: {error}"),
+            }
+            return;
+        }
         let options = waybar_engine::surface::x11::X11SurfaceOptions {
             x: geometry.x,
             y: geometry.y,
@@ -603,6 +637,34 @@ impl Bar {
                 self.apply_mode(mode);
             }
             Err(error) => log::error!("Failed to create X11 surface: {error}"),
+        }
+    }
+
+    fn wayland_layer_config(&self, mode: BarMode) -> WaylandLayerConfig {
+        let position = match self.position {
+            Position::Top => WaylandPosition::Top,
+            Position::Bottom => WaylandPosition::Bottom,
+            Position::Left => WaylandPosition::Left,
+            Position::Right => WaylandPosition::Right,
+        };
+        let layer = match mode.layer {
+            BarLayer::Bottom => WaylandLayer::Bottom,
+            BarLayer::Top => WaylandLayer::Top,
+            BarLayer::Overlay => WaylandLayer::Overlay,
+        };
+        WaylandLayerConfig {
+            position,
+            margins: [
+                self.margins_.top,
+                self.margins_.right,
+                self.margins_.bottom,
+                self.margins_.left,
+            ],
+            width: self.configured_width_,
+            height: self.configured_height_,
+            exclusive: mode.exclusive,
+            layer,
+            popup: false,
         }
     }
 
@@ -630,6 +692,8 @@ impl Bar {
             self.position,
             self.width_,
             self.height_,
+            self.configured_width_,
+            self.configured_height_,
             self.margins_,
             mode.exclusive,
             mode.layer,
@@ -660,6 +724,8 @@ impl Bar {
             self.position,
             self.width_,
             self.height_,
+            self.configured_width_,
+            self.configured_height_,
             self.margins_,
             mode.exclusive,
             mode.layer,
@@ -742,6 +808,8 @@ impl Bar {
             position,
             self.width_,
             self.height_,
+            self.configured_width_,
+            self.configured_height_,
             self.margins_,
             mode.exclusive,
             mode.layer,
@@ -789,6 +857,8 @@ impl Bar {
             self.position,
             self.width_,
             self.height_,
+            self.configured_width_,
+            self.configured_height_,
             self.margins_,
             mode.exclusive,
             mode.layer,
@@ -1159,11 +1229,11 @@ impl Bar {
                     if let Some(module) = weak.upgrade() {
                         let doc = module.borrow().base().event_box.doc();
                         let smooth = dx.fract() != 0.0 || dy.fract() != 0.0;
-                        crate::ui::with_current(doc, || {
-                            module.borrow_mut().handle_scroll(dx, dy, smooth);
+                        return crate::ui::with_current(doc, || {
+                            module.borrow_mut().handle_scroll(dx, dy, smooth)
                         });
                     }
-                    true
+                    false
                 });
             }
 
@@ -1361,6 +1431,8 @@ pub struct X11Hints {
     position: Position,
     width: i32,
     height: i32,
+    configured_width: u32,
+    configured_height: u32,
     margins: BarMargins,
     exclusive: bool,
     layer: BarLayer,
@@ -1374,6 +1446,8 @@ impl X11Hints {
             self.position,
             self.width,
             self.height,
+            self.configured_width,
+            self.configured_height,
             self.margins,
             self.exclusive,
             self.layer,
@@ -1394,6 +1468,8 @@ impl Bar {
             position: self.position,
             width: self.width_,
             height: self.height_,
+            configured_width: self.configured_width_,
+            configured_height: self.configured_height_,
             margins: self.margins_,
             exclusive,
             layer: self.current_mode().layer,
@@ -1409,6 +1485,8 @@ fn apply_x11_dock(
     position: Position,
     width: i32,
     height: i32,
+    configured_width: u32,
+    configured_height: u32,
     margins: BarMargins,
     exclusive: bool,
     layer: BarLayer,
@@ -1418,6 +1496,28 @@ fn apply_x11_dock(
     crate::x11_dock::apply_dock_hints(
         window, position, width, height, margins, exclusive, layer, output,
     );
+    // No-op for the X11 backend; the Wayland layer surface applies anchors,
+    // margins, layer, exclusive zone and explicit sizes.
+    let wayland_position = match position {
+        Position::Top => WaylandPosition::Top,
+        Position::Bottom => WaylandPosition::Bottom,
+        Position::Left => WaylandPosition::Left,
+        Position::Right => WaylandPosition::Right,
+    };
+    let wayland_layer = match layer {
+        BarLayer::Bottom => WaylandLayer::Bottom,
+        BarLayer::Top => WaylandLayer::Top,
+        BarLayer::Overlay => WaylandLayer::Overlay,
+    };
+    window.configure_layer(&WaylandLayerConfig {
+        position: wayland_position,
+        margins: [margins.top, margins.right, margins.bottom, margins.left],
+        width: configured_width,
+        height: configured_height,
+        exclusive,
+        layer: wayland_layer,
+        popup: false,
+    });
 }
 
 /// Register a `Config`-aware constructor convenience.

@@ -446,6 +446,9 @@ fn main() {
             libc::sigaction(signum, &action, std::ptr::null_mut());
         }
     }
+    if result != 0 {
+        std::process::exit(result);
+    }
 }
 
 #[cfg(test)]

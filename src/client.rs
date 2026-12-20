@@ -247,6 +247,38 @@ impl Client {
     }
 
     pub fn outputs_from_display() -> Vec<WaybarOutput> {
+        if waybar_engine::surface::wayland::available() {
+            if let Ok(outputs) = waybar_engine::surface::wayland::enumerate_outputs() {
+                if !outputs.is_empty() {
+                    let root_width = outputs
+                        .iter()
+                        .map(|output| output.x + output.width)
+                        .max()
+                        .unwrap_or(1920)
+                        .max(1);
+                    let root_height = outputs
+                        .iter()
+                        .map(|output| output.y + output.height)
+                        .max()
+                        .unwrap_or(1080)
+                        .max(1);
+                    return outputs
+                        .into_iter()
+                        .map(|output| WaybarOutput {
+                            name: output.name,
+                            identifier: output.identifier,
+                            width: output.width,
+                            height: output.height,
+                            x: output.x,
+                            y: output.y,
+                            root_width,
+                            root_height,
+                        })
+                        .collect();
+                }
+            }
+        }
+
         use x11rb::connection::Connection as _;
         use x11rb::protocol::randr::ConnectionExt as _;
         use x11rb::protocol::xproto::ConnectionExt as _;
@@ -308,9 +340,22 @@ impl Client {
         x11rb::connect(None).is_ok()
     }
 
-    /// Watches RandR output changes through a separate X11 connection and
-    /// rescans outputs when the monitor layout changes.
+    /// Watches output changes through the active display server and rescans
+    /// outputs when the monitor layout changes.
     fn watch_monitors(client: &Rc<RefCell<Client>>) -> Option<glib::SourceId> {
+        if waybar_engine::surface::wayland::available() {
+            let weak = Rc::downgrade(client);
+            return Some(glib::timeout_add_local(
+                std::time::Duration::from_secs(2),
+                move || {
+                    if let Some(client) = weak.upgrade() {
+                        client.borrow_mut().sync_outputs();
+                    }
+                    glib::ControlFlow::Continue
+                },
+            ));
+        }
+
         use x11rb::connection::Connection as _;
         use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
 
@@ -400,8 +445,8 @@ impl Client {
         self.bar_id = bar_id.to_string();
         self.reload = false;
 
-        if !Self::can_connect_x11() {
-            log::error!("Bar needs to run under X11");
+        if !waybar_engine::surface::wayland::available() && !Self::can_connect_x11() {
+            log::error!("Bar needs to run under X11 or Wayland");
             log::error!("Cannot open display");
             return 1;
         }

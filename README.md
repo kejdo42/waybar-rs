@@ -1,19 +1,26 @@
 # waybar-rs
 
 An independent, unofficial Rust port of [Waybar](https://github.com/Alexays/Waybar)
-for **X11**, backed by the in-tree `waybar-engine` software renderer. GTK,
-GDK, GdkPixbuf and GPU rendering are not used.
+for **X11 and Wayland**, backed by the in-tree `waybar-engine` software
+renderer. GTK, GDK, GdkPixbuf and GPU rendering are not used.
 
 - **Waybar-compatible configuration** — JSONC configs, multi-bar arrays, `include`,
   per-output matching, GTK CSS selectors/cascade, icons, tooltips, popup menus,
   SNI tray, workspaces/taskbar, sliders and the standard module formats.
 - **Native X11 backend** — EWMH docks, `_NET_WM_STRUT_PARTIAL`, ARGB32 visuals,
   MIT-SHM uploads, RandR output discovery, X11 event loop and clipboard.
+- **Native Wayland backend** — `zwlr_layer_shell_v1` panels, `wl_shm` software
+  buffers, `wl_seat`/`wl_pointer` input, `wl_output`/`zxdg_output_manager_v1`
+  output discovery, layer margins/exclusive zones, sets of per-output bars and
+  overlay popups for tooltips and menus.
+- **Hyprland modules** — native IPC implementations of `hyprland/workspaces`,
+  `hyprland/window`, `hyprland/windowcount`, `hyprland/language` and
+  `hyprland/submap`, including Hyprland 0.57's Lua dispatch protocol.
 - **In-tree engine** — DOM arena, GTK-CSS preprocessor/parser/cascade, taffy
   flexbox layout, tiny-skia rasterization, cosmic-text/swash shaping, SVG/PNG
   icon rasterization and animation/transition support.
 - **Software-only, low-memory** — the bar runs without GTK4/GDK; the renderer
-  and X11 surface live in `engine/`.
+  and both X11/Wayland surfaces live in `engine/`.
 
 The binary is named `waybar-rs` (so `btop`/`top`/`pgrep` show `waybar-rs`) and
 installs a `waybar` compatibility symlink for existing launch scripts.
@@ -25,7 +32,8 @@ installs a `waybar` compatibility symlink for existing launch scripts.
 
 ## Requirements
 
-- Linux with an X11 session (`DISPLAY` set). Wayland is a future backend.
+- Linux with an X11 session (`DISPLAY` set) or a Wayland compositor supporting
+  `zwlr_layer_shell_v1` (e.g. Hyprland, Sway, River; `WAYLAND_DISPLAY` set).
 - Rust **1.89** or newer (MSRV required by locked dependencies).
 - Runtime libraries: `glib2`, `glibc`, `gcc-libs`, `fontconfig` (`fc-match`),
   `libpulse`, `libpipewire`, `systemd-libs` (for the journald socket/logind).
@@ -144,10 +152,20 @@ when `JOURNAL_STREAM` points to the process's stderr.
 
 ## Compatibility
 
-- **X11 only today.** Native Wayland surface support is not implemented.
-  Wayland-only compositor modules (`sway/*`, `hyprland/*`, `niri/*`, `river/*`,
-  `dwl/*`, `wlr/*`) are mapped to X11 equivalents where possible or disabled
-  with a warning; bar options such as `blur` have no effect.
+- **X11 and Wayland.** Wayland uses a native `zwlr_layer_shell_v1` surface and
+  `wl_shm` buffers. Hyprland compositor modules (`hyprland/workspaces`,
+  `hyprland/window`, `hyprland/windowcount`, `hyprland/language`,
+  `hyprland/submap`) use Hyprland's IPC sockets natively, including the 0.57
+  Lua-based dispatch protocol. Other Wayland-only compositor modules are mapped
+  to equivalents where possible or disabled with a warning; bar options such as
+  `blur` have no effect.
+- Wayland tooltips and menus are rendered as overlay layer surfaces positioned
+  against the output origin with `exclusive_zone(-1)`, so other bars' reserved
+  areas do not shift them. Hidden popups are unmapped rather than parked
+  offscreen, and are remapped through a fresh configure cycle on open. Vertical
+  bars place tooltips and menus beside the bar. Menus dismiss on pointer leave
+  and consume outside clicks on the bar (Wayland layer surfaces do not provide
+  pointer grabs); native `xdg_popup` grabs are a possible future refinement.
 - CSS support covers the properties Waybar themes use in practice:
   `@define-color`, `@import`, color functions, borders, radii, padding,
   margins, fonts, text shadows, gradients, transitions/keyframes, sliders,
@@ -166,13 +184,18 @@ Tests live in `tests/` and `engine/` and run with
 `cargo test --workspace --locked`.
 
 Known limitations:
-- Native Wayland layer-shell surfaces are not implemented; Wayland-only
-  compositor modules map to X11 behavior where possible or are disabled.
+- Wayland-only compositor modules other than the native Hyprland set map to X11
+  behavior where possible or are disabled.
 - MPRIS uses D-Bus signals with a periodic fallback poll; MPD uses polling
   rather than idle events. GTK theme defaults and exact Pango shaping metrics
   are approximated, and `cava` is a no-op without `libcava`.
-- Multi-output RandR hotplug, negative-coordinate monitor layouts and mixed
-  DPI scaling are implemented but not exhaustively verified on all X11 setups.
+- Multi-output RandR/Wayland hotplug, offset monitor layouts and mixed DPI
+  scaling are implemented and VM-tested for Wayland layer-shell outputs;
+  negative-coordinate layouts are not exhaustively verified on all compositor
+  setups. Wayland HiDPI scaling currently renders at logical size without
+  integer/fractional-scale buffer scaling.
+- `hyprland/workspaces` `workspace-taskbar` mode is not implemented yet;
+  enabling it logs a warning and falls back to text window rewrites.
 
 ## Development
 

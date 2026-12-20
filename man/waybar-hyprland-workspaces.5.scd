@@ -56,7 +56,8 @@ This setting is ignored if *workspace-taskbar.enable* is set to true.
 
 *workspace-taskbar*: ++
 	typeof: object ++
-	Contains settings for the workspace taskbar, an alternative mode for the workspaces module which displays the window icons as images instead of text.
+	Contains settings for the workspace taskbar, an alternative mode for the workspaces module which displays the window icons as images instead of text. ++
+	NOTE: workspace-taskbar is not implemented in waybar-rs yet; enabling it logs a warning and falls back to text window rewrites.
 	
 		*enable*: ++
 	typeof: bool ++

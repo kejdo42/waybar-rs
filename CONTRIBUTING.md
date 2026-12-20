@@ -1,7 +1,7 @@
 # Contributing to waybar-rs
 
-Thanks for helping improve waybar-rs. This project is an unofficial, X11-first
-Rust port of Waybar with an in-tree software rendering engine.
+Thanks for helping improve waybar-rs. This project is an unofficial Rust port of Waybar for X11 and Wayland with an
+in-tree software rendering engine.
 
 ## Build and test
 
@@ -23,7 +23,7 @@ cargo test --workspace --locked
 cargo build --release --locked
 ```
 
-Visual/live checks need an X11 display (use an isolated display if possible):
+Visual/live checks need an X11 display (use an isolated display if possible) or a Wayland compositor with `zwlr_layer_shell_v1`:
 
 ```bash
 target/release/waybar-rs -c path/to/config -s path/to/style.css -l info
@@ -35,7 +35,7 @@ target/release/waybar-rs -c path/to/config -s path/to/style.css -l info
   tests for CSS/layout/render behavior; config/util parity tests in `tests/`).
 - Never execute untrusted Waybar configs directly. Config test fixtures must
   sanitize `exec`, `on-click*`, `on-scroll*`, `menu-file`, and `include` paths.
-- Preserve upstream Waybar semantics unless an X11-specific deviation is
+- Preserve upstream Waybar semantics unless an X11/Wayland backend deviation is
   intentional; document deviations in `README.md` and `CHANGELOG.md`.
 - `unsafe` blocks require a `// SAFETY:` comment; the lint configuration
   enforces this and denies undocumented unsafe blocks.

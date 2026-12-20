@@ -27,6 +27,9 @@ pub use waybar_engine::icon::IconTheme;
 use waybar_engine::image::{ImageCache, ImageSource};
 use waybar_engine::layout;
 use waybar_engine::render::{render_with_images_reuse, FramePixmap};
+use waybar_engine::surface::wayland::{
+    WaylandLayer, WaylandLayerConfig, WaylandPosition, WaylandSurface, WaylandSurfaceOptions,
+};
 use waybar_engine::surface::x11::X11Surface;
 use waybar_engine::surface::{Surface, UiEvent};
 use waybar_engine::text::TextEngine;
@@ -110,6 +113,25 @@ fn popup_offscreen_origin(screen_size: (u32, u32)) -> (i32, i32) {
     (width.min(32_000) as i32 + 64, 64)
 }
 
+/// For a full-height vertical bar on a monitor edge, returns `Some(true)` for
+/// the left edge and `Some(false)` for the right edge. Horizontal and
+/// non-edge bars return `None`.
+fn vertical_bar_side(
+    origin: (i32, i32),
+    window_size: (u32, u32),
+    monitor: (i64, i64, i64, i64),
+) -> Option<bool> {
+    let (mx, _my, mw, mh) = monitor;
+    let bar_w = i64::from(window_size.0);
+    let bar_h = i64::from(window_size.1);
+    // Vertical bars are narrow and span most of the output height, possibly
+    // inset by configured margins.
+    if bar_w >= mw / 2 || bar_h * 4 < mh * 3 {
+        return None;
+    }
+    Some(i64::from(origin.0) + bar_w / 2 < mx + mw / 2)
+}
+
 #[derive(Default)]
 struct Handlers {
     press: Vec<PressCb>,
@@ -143,7 +165,7 @@ struct DocState {
     dirty: bool,
     animating: bool,
     started: Instant,
-    surface: Option<X11Surface>,
+    surface: Option<std::boxed::Box<dyn Surface>>,
     size: (u32, u32),
     pixmap: Option<FramePixmap>,
     window_origin: (i32, i32),
@@ -155,9 +177,12 @@ struct DocState {
     press_path: Vec<NodeId>,
     state_flags: HashMap<NodeId, StateFlags>,
     monitor_rect: Option<(i32, i32, u32, u32)>,
+    output_name: String,
+    layer_config: Option<WaylandLayerConfig>,
     last_clicks: HashMap<NodeId, (u32, Instant, u32)>,
     active_slider: Option<NodeId>,
     pointer: (f64, f64),
+    pointer_inside: bool,
     idle_scheduled: bool,
     frame_scheduled: bool,
     fd_source: Option<glib::SourceId>,
@@ -168,6 +193,7 @@ struct DocState {
     tooltip_target: Option<NodeId>,
     tooltip_popup: Option<Rc<UiDoc>>,
     menu_popup: Option<Rc<UiDoc>>,
+    menu_leave_dismiss: Option<glib::SourceId>,
     cursors: HashMap<NodeId, String>,
     current_cursor: String,
     closed: bool,
@@ -187,8 +213,14 @@ impl Drop for UiDoc {
         if let Some(source) = state.fd_source.take() {
             crate::util::remove_source(source);
         }
+        if let Some(source) = state.tooltip_source.take() {
+            crate::util::remove_source(source);
+        }
         if let Some(popup) = state.tooltip_popup.take() {
             popup.close_overlay();
+        }
+        if let Some(source) = state.menu_leave_dismiss.take() {
+            crate::util::remove_source(source);
         }
         if let Some(popup) = state.menu_popup.take() {
             popup.close_overlay();
@@ -343,9 +375,12 @@ impl UiDoc {
             press_path: Vec::new(),
             state_flags: HashMap::new(),
             monitor_rect: None,
+            output_name: String::new(),
+            layer_config: None,
             last_clicks: HashMap::new(),
             active_slider: None,
             pointer: (0.0, 0.0),
+            pointer_inside: false,
             idle_scheduled: false,
             frame_scheduled: false,
             fd_source: None,
@@ -356,6 +391,7 @@ impl UiDoc {
             tooltip_target: None,
             tooltip_popup: None,
             menu_popup: None,
+            menu_leave_dismiss: None,
             cursors: HashMap::new(),
             current_cursor: "default".to_string(),
             closed: false,
@@ -415,12 +451,19 @@ impl UiDoc {
         state.css_source.contains(&format!(".{name}"))
     }
 
-    pub fn attach_surface(self: &Rc<Self>, surface: X11Surface) {
+    pub fn attach_surface(self: &Rc<Self>, surface: impl Surface + 'static) {
+        self.attach_surface_boxed(std::boxed::Box::new(surface));
+    }
+
+    fn attach_surface_boxed(self: &Rc<Self>, surface: std::boxed::Box<dyn Surface>) {
         let size = surface.size();
         let screen_size = surface.screen_size();
         let fd = surface.raw_fd();
         {
             let mut state = self.state.borrow_mut();
+            if let Some(source) = state.fd_source.take() {
+                crate::util::remove_source(source);
+            }
             state.surface = Some(surface);
             state.size = size;
             state.screen_size = screen_size;
@@ -588,7 +631,7 @@ impl UiDoc {
             .borrow()
             .surface
             .as_ref()
-            .map(X11Surface::window_id)
+            .map(|surface| surface.window_id())
     }
 
     pub fn is_surface_mapped(&self) -> bool {
@@ -596,8 +639,19 @@ impl UiDoc {
             .borrow()
             .surface
             .as_ref()
-            .map(X11Surface::is_mapped)
-            .unwrap_or(false)
+            .is_some_and(|surface| surface.is_mapped())
+    }
+
+    pub fn configure_layer(&self, config: &WaylandLayerConfig) {
+        let mut state = self.state.borrow_mut();
+        state.layer_config = Some(config.clone());
+        if let Some(surface) = state.surface.as_mut() {
+            surface.configure_layer(config);
+        }
+    }
+
+    pub fn set_output_name(&self, name: &str) {
+        self.state.borrow_mut().output_name = name.to_string();
     }
 
     fn destroy_node(self: &Rc<Self>, id: NodeId) {
@@ -865,6 +919,32 @@ impl UiDoc {
     }
 
     fn handle_event(self: &Rc<Self>, event: UiEvent) {
+        if matches!(&event, UiEvent::Close) {
+            let callbacks = {
+                let mut state = self.state.borrow_mut();
+                if state.closed {
+                    return;
+                }
+                state.closed = true;
+                state.hidden = true;
+                if let Some(source) = state.tooltip_source.take() {
+                    crate::util::remove_source(source);
+                }
+                if let Some(source) = state.menu_leave_dismiss.take() {
+                    crate::util::remove_source(source);
+                }
+                state.close_requested = true;
+                std::mem::take(&mut state.close_callbacks)
+            };
+            for callback in callbacks {
+                let widget = Widget {
+                    doc: Rc::clone(self),
+                    id: self.root_id(),
+                };
+                callback(&widget);
+            }
+            return;
+        }
         if self.state.borrow().hidden {
             return;
         }
@@ -908,20 +988,7 @@ impl UiDoc {
             UiEvent::Scroll { dx, dy, x, y } => {
                 self.handle_scroll(dx as f32, dy as f32, x as f32, y as f32)
             }
-            UiEvent::Close => {
-                let callbacks = {
-                    let mut state = self.state.borrow_mut();
-                    state.close_requested = true;
-                    std::mem::take(&mut state.close_callbacks)
-                };
-                for callback in callbacks {
-                    let widget = Widget {
-                        doc: Rc::clone(self),
-                        id: self.root_id(),
-                    };
-                    callback(&widget);
-                }
-            }
+            UiEvent::Close => {}
         }
     }
 
@@ -933,6 +1000,19 @@ impl UiDoc {
     }
 
     fn handle_pointer_move(self: &Rc<Self>, x: f32, y: f32) {
+        self.cancel_menu_leave_dismiss();
+        self.state.borrow_mut().pointer_inside = true;
+        // Motion over the menu popup cancels a pending dismiss scheduled when
+        // the pointer left the bar towards the popup.
+        let owner = self
+            .state
+            .borrow()
+            .popup_owner
+            .as_ref()
+            .and_then(Weak::upgrade);
+        if let Some(owner) = owner {
+            owner.cancel_menu_leave_dismiss();
+        }
         let mut leave_cbs: Vec<(NodeId, SimpleCb)> = Vec::new();
         let mut enter_cbs: Vec<(NodeId, SimpleCb)> = Vec::new();
         let mut motion_cbs: Vec<(NodeId, PointerCb)> = Vec::new();
@@ -1065,6 +1145,55 @@ impl UiDoc {
     }
 
     fn handle_pointer_leave(self: &Rc<Self>) {
+        let dismiss_owner = {
+            let mut state = self.state.borrow_mut();
+            let was_inside = state.pointer_inside;
+            state.pointer_inside = false;
+            if was_inside && state.dismiss_on_press_outside {
+                state.popup_owner.as_ref().and_then(Weak::upgrade)
+            } else {
+                None
+            }
+        };
+        if let Some(owner) = dismiss_owner {
+            owner.dismiss_menu();
+        } else {
+            let menu_visible = self
+                .state
+                .borrow()
+                .menu_popup
+                .as_ref()
+                .is_some_and(|popup| {
+                    let state = popup.state.borrow();
+                    !state.hidden && !state.closed
+                });
+            if menu_visible {
+                // On Wayland there is no pointer grab. Moving from the bar
+                // straight to the desktop never enters the menu popup, so
+                // dismiss it after a short grace period unless the pointer
+                // lands on the popup and cancels the timer.
+                self.cancel_menu_leave_dismiss();
+                let weak = Rc::downgrade(self);
+                let source = glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    if let Some(doc) = weak.upgrade() {
+                        let hovered = {
+                            let state = doc.state.borrow();
+                            state.menu_popup.as_ref().is_some_and(|popup| {
+                                let popup_state = popup.state.borrow();
+                                !popup_state.hidden
+                                    && !popup_state.closed
+                                    && popup_state.pointer_inside
+                            })
+                        };
+                        doc.state.borrow_mut().menu_leave_dismiss = None;
+                        if !hovered {
+                            doc.dismiss_menu();
+                        }
+                    }
+                });
+                self.state.borrow_mut().menu_leave_dismiss = Some(source);
+            }
+        }
         let mut leave_cbs = Vec::new();
         {
             let mut state = self.state.borrow_mut();
@@ -1101,6 +1230,25 @@ impl UiDoc {
     }
 
     fn handle_button_press(self: &Rc<Self>, button: u32, x: f32, y: f32) {
+        // On X11 the popup menu holds a pointer grab, so a press outside the
+        // menu is delivered to the popup and only dismisses it. Wayland layer
+        // surfaces cannot grab the pointer, so emulate that here: when a menu
+        // is open, a press on the bar consumes the click instead of letting
+        // the anchor module reopen the menu immediately.
+        let menu_visible = self
+            .state
+            .borrow()
+            .menu_popup
+            .as_ref()
+            .is_some_and(|popup| {
+                let state = popup.state.borrow();
+                !state.hidden && !state.closed
+            });
+        if menu_visible {
+            self.dismiss_tooltip();
+            self.dismiss_menu();
+            return;
+        }
         self.dismiss_tooltip();
         self.dismiss_menu();
         let mut press_cbs: Vec<(NodeId, PressCb, u32)> = Vec::new();
@@ -1356,16 +1504,28 @@ impl UiDoc {
         state.hover_path.clear();
         state.press_path.clear();
         state.pointer = (0.0, 0.0);
+        state.pointer_inside = false;
         state.active_slider = None;
         state.tooltip_target = None;
         if let Some(source) = state.tooltip_source.take() {
             crate::util::remove_source(source);
         }
-        let (offscreen_x, offscreen_y) = popup_offscreen_origin(state.screen_size);
-        state.window_origin = (offscreen_x, offscreen_y);
-        if let Some(surface) = state.surface.as_mut() {
-            surface.ungrab_pointer();
-            surface.set_position(offscreen_x, offscreen_y);
+        let wayland = state
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.is_wayland());
+        if wayland {
+            if let Some(surface) = state.surface.as_mut() {
+                surface.ungrab_pointer();
+                surface.set_visible(false);
+            }
+        } else {
+            let (offscreen_x, offscreen_y) = popup_offscreen_origin(state.screen_size);
+            state.window_origin = (offscreen_x, offscreen_y);
+            if let Some(surface) = state.surface.as_mut() {
+                surface.ungrab_pointer();
+                surface.set_position(offscreen_x, offscreen_y);
+            }
         }
     }
 
@@ -1384,9 +1544,17 @@ impl UiDoc {
     }
 
     fn dismiss_menu(&self) {
+        self.cancel_menu_leave_dismiss();
         let popup = self.state.borrow().menu_popup.clone();
         if let Some(popup) = popup {
             popup.hide_popup_doc();
+        }
+    }
+
+    fn cancel_menu_leave_dismiss(&self) {
+        let source = self.state.borrow_mut().menu_leave_dismiss.take();
+        if let Some(source) = source {
+            crate::util::remove_source(source);
         }
     }
 
@@ -1448,13 +1616,15 @@ impl UiDoc {
         title: &str,
         input_passthrough: bool,
     ) -> Option<Rc<UiDoc>> {
-        let (css_source, text, screen) = {
+        let (css_source, text, screen, parent_wayland, output_name) = {
             let state = self.state.borrow();
-            state.surface.as_ref()?;
+            let parent = state.surface.as_ref()?;
             (
                 state.css_source.clone(),
                 Rc::clone(&state.text),
                 state.screen_size,
+                parent.is_wayland(),
+                state.output_name.clone(),
             )
         };
         let css_source = if tag == "menu" {
@@ -1479,6 +1649,35 @@ impl UiDoc {
             state.dirty = true;
         }
         let (offscreen_x, offscreen_y) = popup_offscreen_origin(screen);
+        if parent_wayland {
+            let options = WaylandSurfaceOptions {
+                width: 1,
+                height: 1,
+                layer_config: WaylandLayerConfig {
+                    position: WaylandPosition::Top,
+                    margins: [offscreen_y, 0, 0, offscreen_x],
+                    width: 1,
+                    height: 1,
+                    exclusive: false,
+                    layer: WaylandLayer::Overlay,
+                    popup: true,
+                },
+                output_name: (!output_name.is_empty()).then_some(output_name),
+                namespace: title.to_string(),
+                input_passthrough,
+            };
+            return match WaylandSurface::new_with_options(options) {
+                Ok(surface) => {
+                    doc.attach_surface_boxed(std::boxed::Box::new(surface));
+                    doc.set_surface_visible(false);
+                    Some(doc)
+                }
+                Err(error) => {
+                    log::debug!("{tag} Wayland popup surface failed: {error}");
+                    None
+                }
+            };
+        }
         let options = waybar_engine::surface::x11::X11SurfaceOptions {
             x: offscreen_x,
             y: offscreen_y,
@@ -1560,6 +1759,7 @@ impl UiDoc {
         state.last_clicks.clear();
         state.active_slider = None;
         state.pointer = (0.0, 0.0);
+        state.pointer_inside = false;
         state.cursors.clear();
         state.current_cursor = "default".to_string();
         state.tooltip_target = None;
@@ -1584,6 +1784,34 @@ impl UiDoc {
     ) {
         let width = width.max(1);
         let height = height.max(1);
+        let wayland = self
+            .state
+            .borrow()
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.is_wayland());
+        if wayland {
+            // Wayland popups are truly unmapped while hidden and remapped at
+            // their final position, avoiding any parked-position flash or
+            // ghost input capture on adjacent outputs.
+            {
+                let mut state = self.state.borrow_mut();
+                state.closed = false;
+                state.hidden = false;
+                state.pointer_inside = false;
+                state.window_origin = target;
+                state.size = (width, height);
+                state.dirty = true;
+                if let Some(surface) = state.surface.as_mut() {
+                    surface.set_geometry(target.0, target.1, width, height);
+                    surface.set_visible(true);
+                }
+            }
+            // Renders and caches the frame; present() maps it once the
+            // remap configure event has been processed.
+            self.render_now();
+            return;
+        }
         {
             let mut state = self.state.borrow_mut();
             if let Some(surface) = state.surface.as_mut() {
@@ -1798,11 +2026,20 @@ impl UiDoc {
             })
             .unwrap_or((0, 0, i64::from(screen_w), i64::from(screen_h)));
         let (width, height) = popup.prepare_intrinsic(screen_w as f32, screen_h as f32);
+        let vertical_side = vertical_bar_side(origin, window_size, (mx, my, mw, mh));
         let mut x = i64::from(origin.0) + pointer.0.round() as i64 + 12;
         let mut y = i64::from(origin.1) + pointer.1.round() as i64 + 20;
+        if let Some(on_left) = vertical_side {
+            x = if on_left {
+                i64::from(origin.0) + i64::from(window_size.0) + 4
+            } else {
+                i64::from(origin.0) - i64::from(width) - 4
+            };
+        }
         if x + i64::from(width) > mx + mw {
             x = (mx + mw - i64::from(width) - 4).max(mx);
         }
+        x = x.max(mx);
         // A bar docked at the bottom of its output: place the tooltip above
         // the bar entirely instead of clamping it over the bar's own pixels.
         let bar_bottom = i64::from(origin.1) + i64::from(window_size.1);
@@ -1858,11 +2095,12 @@ impl UiDoc {
         expanded: Rc<std::collections::HashSet<i32>>,
     ) {
         self.dismiss_menu();
-        let (screen, origin, has_surface, monitor) = {
+        let (screen, origin, window_size, has_surface, monitor) = {
             let state = self.state.borrow();
             (
                 state.screen_size,
                 state.window_origin,
+                state.size,
                 state.surface.is_some(),
                 state.monitor_rect,
             )
@@ -1896,13 +2134,27 @@ impl UiDoc {
             })
             .unwrap_or((0, 0, i64::from(screen_w), i64::from(screen_h)));
         let (width, height) = popup.prepare_intrinsic(screen_w as f32, screen_h as f32);
+        let vertical_side = vertical_bar_side(origin, window_size, (mx, my, mw, mh));
         let mut x = i64::from(origin.0) + anchor.x.round() as i64;
         let mut y = i64::from(origin.1) + anchor.y.round() as i64 + anchor.height.round() as i64;
+        if let Some(on_left) = vertical_side {
+            x = if on_left {
+                i64::from(origin.0) + i64::from(window_size.0) + 4
+            } else {
+                i64::from(origin.0) - i64::from(width) - 4
+            };
+            y = i64::from(origin.1) + anchor.y.round() as i64 + anchor.height.round() as i64 / 2
+                - i64::from(height) / 2;
+        }
         if x + i64::from(width) > mx + mw {
             x = (mx + mw - i64::from(width) - 4).max(mx);
         }
+        x = x.max(mx);
         if y + i64::from(height) > my + mh {
             y = (i64::from(origin.1) + anchor.y.round() as i64 - i64::from(height)).max(my);
+        }
+        if vertical_side.is_some() {
+            y = y.clamp(my, (my + mh - i64::from(height) - 4).max(my));
         }
 
         for (entry_id, item_id, enabled, has_children, was_expanded) in item_nodes {
@@ -4048,8 +4300,12 @@ impl Window {
         self.0.doc.surface_size()
     }
 
-    pub fn attach_surface(&self, surface: X11Surface) {
+    pub fn attach_surface(&self, surface: impl Surface + 'static) {
         self.0.doc.attach_surface(surface);
+    }
+
+    pub fn configure_layer(&self, config: &WaylandLayerConfig) {
+        self.0.doc.configure_layer(config);
     }
 
     pub fn set_geometry(&self, x: i32, y: i32, width: u32, height: u32) {

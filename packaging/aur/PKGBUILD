@@ -1,8 +1,8 @@
 # Maintainer: kejdo42 <kejdo42@users.noreply.github.com>
 pkgname=waybar-rs
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
-pkgdesc="Waybar-compatible status bar for X11, written in Rust (unofficial port)"
+pkgdesc="Waybar-compatible status bar for X11 and Wayland, written in Rust (unofficial port)"
 arch=('x86_64')
 url="https://github.com/kejdo42/waybar-rs"
 license=('MIT')

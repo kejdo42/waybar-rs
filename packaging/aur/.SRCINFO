@@ -1,6 +1,6 @@
 pkgbase = waybar-rs
-	pkgdesc = Waybar-compatible status bar for X11, written in Rust (unofficial port)
-	pkgver = 0.2.0
+	pkgdesc = Waybar-compatible status bar for X11 and Wayland, written in Rust (unofficial port)
+	pkgver = 0.3.0
 	pkgrel = 1
 	url = https://github.com/kejdo42/waybar-rs
 	arch = x86_64
@@ -34,7 +34,7 @@ pkgbase = waybar-rs
 	conflicts = waybar-git
 	backup = etc/xdg/waybar/config.jsonc
 	backup = etc/xdg/waybar/style.css
-	source = git+https://github.com/kejdo42/waybar-rs.git#tag=v0.2.0
+	source = git+https://github.com/kejdo42/waybar-rs.git#tag=v0.3.0
 	sha256sums = SKIP
 
 pkgname = waybar-rs

@@ -2,7 +2,7 @@ waybar-rs(1)
 
 # NAME
 
-waybar-rs - Waybar-compatible status bar for X11
+waybar-rs - Waybar-compatible status bar for X11 and Wayland
 
 # SYNOPSIS
 
@@ -10,11 +10,12 @@ waybar-rs - Waybar-compatible status bar for X11
 
 # DESCRIPTION
 
-*waybar-rs* is an independent, unofficial Rust port of Waybar for the X11
-display server. It reads Waybar-compatible JSONC configuration and GTK CSS
+*waybar-rs* is an independent, unofficial Rust port of Waybar for X11 and
+Wayland. It reads Waybar-compatible JSONC configuration and GTK CSS
 stylesheets and renders the bar with an in-tree CPU renderer (DOM, CSS cascade,
-Taffy layout, tiny-skia rasterization, cosmic-text shaping) and a native X11
-MIT-SHM surface. GTK, GDK and GPU rendering are not used.
+Taffy layout, tiny-skia rasterization, cosmic-text shaping), using either a
+native X11 MIT-SHM surface or a Wayland *zwlr_layer_shell_v1* surface with
+*wl_shm* buffers. GTK, GDK and GPU rendering are not used.
 
 The binary is installed as *waybar-rs* and a *waybar* compatibility symlink is
 provided for existing launch scripts. The process name is always reported as
@@ -65,7 +66,12 @@ autostart desktop entry is available at
 # ENVIRONMENT
 
 *DISPLAY*
-	X11 display to connect to.
+	X11 display to connect to when no Wayland compositor is available.
+
+*WAYLAND_DISPLAY*
+	Wayland compositor socket to connect to. A compositor supporting
+	*zwlr_layer_shell_v1* is required (for example Hyprland, Sway or River).
+	When both variables are set, native Wayland is preferred.
 
 *XDG_CONFIG_HOME*
 	Overrides *~/.config* for configuration lookup.
@@ -93,10 +99,11 @@ autostart desktop entry is available at
 # COMPATIBILITY
 
 Waybar configuration keys, module names, CSS selectors and filesystem lookup
-follow upstream Waybar. Running on X11, Wayland-only compositor modules are
-mapped to X11 backends or disabled with a warning, and Wayland-only bar options
-have no effect. Known deviations are documented in the repository's *README.md*
-and *CHANGELOG.md*.
+follow upstream Waybar. On Wayland, bars use layer-shell panels and Hyprland
+modules use Hyprland IPC natively (including Lua dispatch); other Wayland-only
+compositor modules are mapped to equivalents where possible or disabled with a
+warning, and bar options such as *blur* have no effect. Known deviations are
+documented in the repository's *README.md* and *CHANGELOG.md*.
 
 # SEE ALSO
 

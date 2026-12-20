@@ -3,6 +3,78 @@
 All notable changes to waybar-rs are documented here. This project follows
 semantic versioning once public releases begin.
 
+## [0.3.0] - 2026-12-21
+
+### Added
+- Native Wayland backend for `waybar-engine` using `zwlr_layer_shell_v1`,
+  `wl_shm` software buffers, `wl_seat`/`wl_pointer`, `wl_output` and
+  `zxdg_output_manager_v1`: layer/margin/exclusive-zone placement, per-output
+  selection, output enumeration, role modes and input passthrough.
+- Wayland surface events integrated into the GLib main loop, software buffer
+  swizzling, frame presentation, client-side output hotplug polling and
+  `WAYLAND_DISPLAY` autodetection with X11 fallback.
+- Native Hyprland modules over the Hyprland IPC request/event sockets:
+  `hyprland/workspaces` (formats, persistent workspaces, window rewrites,
+  special workspaces, sorting, urgent state, click/scroll actions, scroll
+  cycling), `hyprland/window`, `hyprland/windowcount`,
+  `hyprland/language` (XKB evdev layouts, per-layout formats and tooltips) and
+  `hyprland/submap`.
+- Wayland overlays for tooltips and popup menus, including output-local
+  popup positioning relative to output edges (`exclusive_zone(-1)`) so other
+  bars' reserved areas do not shift popups, menu action execution,
+  pointer-leave dismissal and outside-click consumption. Vertical bars place
+  tooltips and menus beside the bar instead of covering it.
+- Hyprland 0.57 Lua dispatch support (`hl.dsp.focus`,
+  `hl.dsp.workspace.toggle_special`, relative workspace selector mapping) in
+  addition to the legacy dispatch protocol.
+- VM-tested Wayland/Hyprland integration with layer surfaces, per-module
+  updates, tooltips, menus, workspace clicks and wheel scrolling.
+
+### Fixed
+- Hyprland IPC requests now read incrementally with a longer socket timeout,
+  keep partial replies, and do not cache a failed Lua protocol probe, avoiding
+  lost workspace dispatches under load.
+- Wayland popups now truly unmap while hidden (`wl_surface.attach(None)`) and
+  remap through a fresh configure roundtrip, eliminating parked ghost layer
+  surfaces and stray input capture across outputs; stale pointer-leave events
+  no longer dismiss a newly remapped or expanded submenu.
+- Wayland SHM buffers use a bounded four-slot pool with stale-slot reuse and
+  frame dropping instead of growing without limit on resize; event polling
+  handles `EINTR` and `POLLHUP`/`POLLERR`/`POLLNVAL` without busy-looping.
+- Wayland output setup accepts only current modes, preserves logical xdg-output
+  positions, generates unique fallback output names, requires layer-shell v2+,
+  and fails with an error when an explicitly configured output is missing.
+- Layer configure events with zero dimensions keep the live surface size, and
+  popup remapping no longer commits unchanged layer properties twice.
+- Hyprland modules preserve their last state when IPC queries fail transiently
+  instead of flashing empty values, and panics in event listener callbacks are
+  isolated and logged rather than killing the listener thread.
+- `hyprland/workspaces` now matches upstream workspace identity/kind parsing,
+  named and special `special:`/`name:` selectors, sorting of numbered and named
+  workspaces, active special-workspace focus, persistent placeholder matching,
+  urgent pruning, tooltip escaping/defaults, supported click counts, bar scroll
+  priority and window-rewrite grouping. Anchored workspace CSS classes resolve
+  against the module node, and window-taskbar-less configs fall back cleanly.
+- `hyprland/window` keeps an unchanged app class without churn, validates
+  special workspace names, and handles empty formats with icon-only or tooltip
+  rendering; `hyprland/windowcount` keeps state on failed queries and falls
+  back to `{}` when format strings are empty.
+- `hyprland/submap` and `hyprland/language` process event payloads directly via
+  queued updates instead of polling; `hyprland/language` resolves XKB rules
+  from system paths, decodes XML entities, and defaults unqualified `{}` to the
+  long layout name.
+- Bar-wide wheel scrolling uses bubble-phase delivery so modules with
+  `on-scroll-up`/`on-scroll-down` actions receive the event before workspace
+  cycling, and module scroll callbacks report whether they handled the event.
+- Startup errors such as a malformed config now exit with status 1; closing a
+  UI document clears tooltip/menu timers and file-descriptor sources reliably.
+- Vertical bars with margins place tooltips and popup menus beside the bar
+  instead of overlapping it, clamping them within the output.
+
+### Changed
+- Project scope is now X11 **and** Wayland; docs, man pages, package metadata
+  and crate descriptions updated accordingly.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

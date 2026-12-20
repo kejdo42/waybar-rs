@@ -2,7 +2,7 @@
 Type=Application
 Name=Waybar-rs
 GenericName=Status Bar
-Comment=Waybar-compatible status bar for X11
+Comment=Waybar-compatible status bar for X11 and Wayland
 Exec=/usr/bin/waybar-rs
 TryExec=/usr/bin/waybar-rs
 Terminal=false

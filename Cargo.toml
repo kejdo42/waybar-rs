@@ -1,15 +1,15 @@
 [package]
 name = "waybar-rs"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.89"
 authors = ["kejdo42"]
-description = "Waybar-compatible status bar for X11, written in Rust (unofficial port)"
+description = "Waybar-compatible status bar for X11 and Wayland, written in Rust (unofficial port)"
 repository = "https://github.com/kejdo42/waybar-rs"
 homepage = "https://github.com/kejdo42/waybar-rs"
 readme = "README.md"
 license = "MIT"
-keywords = ["waybar", "status-bar", "x11", "desktop", "css"]
+keywords = ["waybar", "status-bar", "x11", "wayland", "desktop"]
 categories = ["command-line-utilities", "gui"]
 publish = false
 

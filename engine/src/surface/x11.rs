@@ -829,6 +829,70 @@ impl Surface for X11Surface {
         let _ = self.conn.clear_area(true, self.window, 0, 0, 0, 0);
         let _ = self.conn.flush();
     }
+
+    fn screen_size(&self) -> (u32, u32) {
+        X11Surface::screen_size(self)
+    }
+
+    fn raw_fd(&self) -> i32 {
+        X11Surface::raw_fd(self)
+    }
+
+    fn poll_events(&mut self) -> Vec<UiEvent> {
+        X11Surface::poll_events(self)
+    }
+
+    fn next_event_timeout(&mut self, timeout: Duration) -> Option<UiEvent> {
+        X11Surface::next_event_timeout(self, timeout)
+    }
+
+    fn set_geometry(&mut self, x: i32, y: i32, width: u32, height: u32) {
+        X11Surface::set_geometry(self, x, y, width, height);
+    }
+
+    fn set_position(&mut self, x: i32, y: i32) {
+        X11Surface::set_position(self, x, y);
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        X11Surface::set_visible(self, visible);
+    }
+
+    fn is_mapped(&self) -> bool {
+        X11Surface::is_mapped(self)
+    }
+
+    fn grab_pointer(&self) -> bool {
+        X11Surface::grab_pointer(self)
+    }
+
+    fn ungrab_pointer(&mut self) {
+        X11Surface::ungrab_pointer(self);
+    }
+
+    fn set_strut(&mut self, strut: [u32; 4], partial: [u32; 12]) {
+        X11Surface::set_strut(self, strut, partial);
+    }
+
+    fn set_input_passthrough(&mut self, passthrough: bool) {
+        X11Surface::set_input_passthrough(self, passthrough);
+    }
+
+    fn set_stack_above(&mut self, above: bool) {
+        X11Surface::set_stack_above(self, above);
+    }
+
+    fn set_title(&mut self, title: &str) {
+        X11Surface::set_title(self, title);
+    }
+
+    fn set_cursor(&mut self, name: &str) {
+        X11Surface::set_cursor(self, name);
+    }
+
+    fn window_id(&self) -> u32 {
+        X11Surface::window_id(self)
+    }
 }
 
 impl X11Surface {

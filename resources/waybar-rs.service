@@ -1,5 +1,5 @@
 [Unit]
-Description=waybar-rs X11 status bar
+Description=waybar-rs status bar
 Documentation=man:waybar-rs(1) https://github.com/kejdo42/waybar-rs
 PartOf=graphical-session.target
 After=graphical-session.target

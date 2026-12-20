@@ -1,9 +1,9 @@
 [package]
 name = "waybar-engine"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Specialized Waybar rendering engine: Servo CSS components, taffy layout, tiny-skia raster, X11-first surface"
+description = "Specialized Waybar rendering engine: Servo CSS components, taffy layout, tiny-skia raster, X11 and Wayland surfaces"
 license = "MIT"
 repository = "https://github.com/kejdo42/waybar-rs"
 homepage = "https://github.com/kejdo42/waybar-rs"
@@ -23,6 +23,11 @@ cosmic-text = "0.19"
 resvg = { version = "0.50", default-features = false, features = ["svgz", "text", "system-fonts", "raster-images"] }
 # X11-first surface backend.
 x11rb = { version = "0.14", features = ["shm", "shape", "xkb"] }
+# Wayland layer-shell surface backend.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+memmap2 = "0.9"
 log = "0.4"
 libc = "0.2"
 anyhow = "1"

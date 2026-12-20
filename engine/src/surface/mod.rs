@@ -1,6 +1,11 @@
-//! Display surfaces. X11 is the primary backend; Wayland stays deferred.
+//! Display surfaces: native X11 and Wayland layer-shell backends.
 
+pub mod wayland;
 pub mod x11;
+
+use std::time::Duration;
+
+pub use wayland::WaylandLayerConfig;
 
 /// Input / window events normalized by the surface backend.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,4 +28,29 @@ pub trait Surface {
     /// Blocks for the next event.
     fn next_event(&mut self) -> Option<UiEvent>;
     fn request_redraw(&mut self);
+
+    fn screen_size(&self) -> (u32, u32) {
+        self.size()
+    }
+    fn raw_fd(&self) -> i32;
+    fn poll_events(&mut self) -> Vec<UiEvent> {
+        Vec::new()
+    }
+    fn next_event_timeout(&mut self, timeout: Duration) -> Option<UiEvent>;
+    fn set_geometry(&mut self, x: i32, y: i32, width: u32, height: u32);
+    fn set_position(&mut self, x: i32, y: i32);
+    fn set_visible(&mut self, visible: bool);
+    fn is_mapped(&self) -> bool;
+    fn grab_pointer(&self) -> bool;
+    fn ungrab_pointer(&mut self);
+    fn set_strut(&mut self, strut: [u32; 4], partial: [u32; 12]);
+    fn set_input_passthrough(&mut self, passthrough: bool);
+    fn set_stack_above(&mut self, above: bool);
+    fn set_title(&mut self, title: &str);
+    fn set_cursor(&mut self, name: &str);
+    fn window_id(&self) -> u32;
+    fn is_wayland(&self) -> bool {
+        false
+    }
+    fn configure_layer(&mut self, _config: &WaylandLayerConfig) {}
 }
