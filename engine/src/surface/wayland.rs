@@ -15,8 +15,8 @@ use memmap2::MmapMut;
 use wayland_client::backend::WaylandError;
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
-    wl_shm_pool, wl_surface,
+    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat,
+    wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
@@ -106,6 +106,9 @@ pub struct WaylandSurfaceOptions {
     pub output_name: Option<String>,
     pub namespace: String,
     pub input_passthrough: bool,
+    /// Request exclusive layer-shell keyboard interactivity while the surface
+    /// is mapped (used by popup menus so Escape can dismiss them).
+    pub keyboard_interactivity: bool,
 }
 
 impl WaylandSurfaceOptions {
@@ -117,6 +120,7 @@ impl WaylandSurfaceOptions {
             output_name: None,
             namespace: "waybar".to_string(),
             input_passthrough: false,
+            keyboard_interactivity: false,
         }
     }
 }
@@ -256,6 +260,7 @@ impl OutputEntry {
 struct WaylandState {
     outputs: Vec<OutputEntry>,
     pointer: Option<wl_pointer::WlPointer>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer_pos: (f64, f64),
     axis_source: Option<wl_pointer::AxisSource>,
     events: Vec<UiEvent>,
@@ -433,10 +438,36 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandState {
         if let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(capabilities),
         } = event
-            && capabilities.contains(wl_seat::Capability::Pointer)
-            && state.pointer.is_none()
         {
-            state.pointer = Some(seat.get_pointer(qh, ()));
+            if capabilities.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(qh, ()));
+            }
+            if capabilities.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                state.keyboard = Some(seat.get_keyboard(qh, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Key {
+            key,
+            state: WEnum::Value(key_state),
+            ..
+        } = event
+            && matches!(key_state, wl_keyboard::KeyState::Pressed)
+            && key == 1
+        {
+            // Linux evdev KEY_ESC -> XKB keysym Escape.
+            state.events.push(UiEvent::KeyPress { keysym: 0xff1b });
         }
     }
 }
@@ -617,6 +648,7 @@ pub struct WaylandSurface {
     closed: bool,
     input_passthrough: bool,
     visible: bool,
+    keyboard_interactivity: bool,
     requested_size: (u32, u32),
     slots: Vec<ShmSlot>,
     output_infos: HashMap<String, WaylandOutputInfo>,
@@ -692,6 +724,8 @@ impl WaylandSurface {
         let layer_config = options.layer_config;
         let requested = layer_request_size(&layer_config, desired_width, desired_height);
         apply_layer_properties(&layer_surface, &layer_config, desired_width, desired_height);
+        // Pre-created popup surfaces map off-screen once during setup; keep
+        // keyboard interactivity off until the surface is actually shown.
         layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer_surface.set_size(requested.0, requested.1);
         if options.input_passthrough {
@@ -725,6 +759,7 @@ impl WaylandSurface {
             closed: false,
             input_passthrough: options.input_passthrough,
             visible: true,
+            keyboard_interactivity: options.keyboard_interactivity,
             requested_size: requested,
             slots: Vec::new(),
             output_infos,
@@ -898,8 +933,12 @@ impl WaylandSurface {
             self.desired_height,
         );
         self.layer_surface.set_size(requested.0, requested.1);
-        self.layer_surface
-            .set_keyboard_interactivity(KeyboardInteractivity::None);
+        let keyboard = if self.keyboard_interactivity {
+            KeyboardInteractivity::Exclusive
+        } else {
+            KeyboardInteractivity::None
+        };
+        self.layer_surface.set_keyboard_interactivity(keyboard);
         if self.input_passthrough {
             self.surface.set_input_region(Some(&self.empty_region));
         } else {

@@ -173,6 +173,7 @@ pub fn change_window_state(
 pub fn minimize_window(x: &X11Connection, window: u32) {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::ConnectionExt as _;
+    use x11rb::wrapper::ConnectionExt as _;
     let Ok(change_state) = x.atom("WM_CHANGE_STATE") else {
         return;
     };
@@ -193,6 +194,9 @@ pub fn minimize_window(x: &X11Connection, window: u32) {
         event,
     );
     let _ = x.conn.flush();
+    // Callers often use a short-lived connection; wait until the server has
+    // accepted the ClientMessage so the WM cannot miss it on close.
+    let _ = x.conn.sync();
 }
 
 /// `_NET_CLOSE_WINDOW` for a normal application (`source=2`).

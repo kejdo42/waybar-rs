@@ -604,6 +604,7 @@ impl Bar {
                     self.name_class.clone()
                 },
                 input_passthrough: self.passthrough_,
+                keyboard_interactivity: false,
             };
             match waybar_engine::surface::wayland::WaylandSurface::new_with_options(options) {
                 Ok(surface) => {
@@ -926,6 +927,44 @@ impl Bar {
 
     pub fn render(&self) {
         self.window.queue_draw();
+    }
+
+    /// Updates the output geometry used for dock placement, struts and popup
+    /// clamping when RandR/Wayland reports a resolution or position change.
+    pub fn update_output(&mut self, output: WaybarOutput) {
+        if self.output.name == output.name
+            && self.output.width == output.width
+            && self.output.height == output.height
+            && self.output.x == output.x
+            && self.output.y == output.y
+            && self.output.root_width == output.root_width
+            && self.output.root_height == output.root_height
+        {
+            return;
+        }
+        self.output = output;
+        self.window.set_monitor_bounds(
+            self.output.x,
+            self.output.y,
+            self.output.width.max(1) as u32,
+            self.output.height.max(1) as u32,
+        );
+        let mode = self.current_mode();
+        apply_x11_dock(
+            &self.window,
+            self.position,
+            self.width_,
+            self.height_,
+            self.configured_width_,
+            self.configured_height_,
+            self.margins_,
+            mode.exclusive,
+            mode.layer,
+            &self.output,
+        );
+        let width = self.window.width();
+        let height = self.window.height();
+        self.configure_global_offset(width, height);
     }
 
     /// `Bar::configureGlobalOffset` — real allocated size → root coordinates.

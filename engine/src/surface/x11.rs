@@ -136,6 +136,7 @@ impl X11Surface {
                 EventMask::EXPOSURE
                     | EventMask::BUTTON_PRESS
                     | EventMask::BUTTON_RELEASE
+                    | EventMask::KEY_PRESS
                     | EventMask::POINTER_MOTION
                     | EventMask::STRUCTURE_NOTIFY
                     | EventMask::ENTER_WINDOW
@@ -368,6 +369,32 @@ impl X11Surface {
 
     pub fn ungrab_pointer(&self) {
         let _ = self.conn.ungrab_pointer(x11rb::CURRENT_TIME);
+        let _ = self.conn.flush();
+    }
+
+    /// Grabs the keyboard while a popup menu is visible so Escape reaches the
+    /// menu even though override-redirect popups never take input focus.
+    pub fn grab_keyboard(&self) -> bool {
+        use x11rb::protocol::xproto::{GrabMode, GrabStatus};
+        let granted = match self.conn.grab_keyboard(
+            false,
+            self.window,
+            x11rb::CURRENT_TIME,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+        ) {
+            Ok(cookie) => matches!(
+                cookie.reply(),
+                Ok(reply) if reply.status == GrabStatus::SUCCESS
+            ),
+            Err(_) => false,
+        };
+        let _ = self.conn.flush();
+        granted
+    }
+
+    pub fn ungrab_keyboard(&self) {
+        let _ = self.conn.ungrab_keyboard(x11rb::CURRENT_TIME);
         let _ = self.conn.flush();
     }
 
@@ -869,6 +896,12 @@ impl Surface for X11Surface {
     fn ungrab_pointer(&mut self) {
         X11Surface::ungrab_pointer(self);
     }
+    fn grab_keyboard(&self) -> bool {
+        X11Surface::grab_keyboard(self)
+    }
+    fn ungrab_keyboard(&mut self) {
+        X11Surface::ungrab_keyboard(self);
+    }
 
     fn set_strut(&mut self, strut: [u32; 4], partial: [u32; 12]) {
         X11Surface::set_strut(self, strut, partial);
@@ -1048,6 +1081,22 @@ impl X11Surface {
                 ) {
                     return Some(UiEvent::PointerLeave);
                 }
+            }
+            x11rb::protocol::Event::KeyPress(event) => {
+                // The keyboard grab redirects key events to the popup window.
+                let reply = self
+                    .conn
+                    .get_keyboard_mapping(event.detail, 1)
+                    .ok()?
+                    .reply()
+                    .ok()?;
+                let per = usize::from(reply.keysyms_per_keycode).max(1);
+                let keysym = reply
+                    .keysyms
+                    .chunks(per)
+                    .next()
+                    .and_then(|row| row.iter().copied().find(|sym| *sym != 0))?;
+                return Some(UiEvent::KeyPress { keysym });
             }
             x11rb::protocol::Event::ClientMessage(event) if event.type_ == self.wm_delete => {
                 return Some(UiEvent::Close);

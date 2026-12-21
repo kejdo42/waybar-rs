@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xkb::{self, NameDetail};
-use x11rb::protocol::xproto::ModMask;
+use x11rb::protocol::xproto::{ConnectionExt as _, ModMask};
+use x11rb::wrapper::ConnectionExt as _;
 
 use crate::a_label::ALabel;
 use crate::a_module::{AModuleBase, IModule, ModuleEvent};
@@ -64,10 +65,7 @@ fn xkb_layout_meta() -> &'static HashMap<String, (String, String)> {
 }
 
 /// `(layout codes, variants)` from the root `_XKB_RULES_NAMES` property.
-fn xkb_rules_layouts() -> (Vec<String>, Vec<String>) {
-    let Ok(x) = X11Connection::connect() else {
-        return (Vec::new(), Vec::new());
-    };
+fn xkb_rules_layouts(x: &X11Connection) -> (Vec<String>, Vec<String>) {
     let Ok(atom) = x.atom("_XKB_RULES_NAMES") else {
         return (Vec::new(), Vec::new());
     };
@@ -142,41 +140,52 @@ fn infer_layout_code(layout: &str) -> String {
     lower.chars().take(2).collect()
 }
 
-/// XKB layout group names for the core keyboard.
-fn layout_names() -> Vec<String> {
-    let Ok(x) = X11Connection::connect() else {
-        return Vec::new();
-    };
-    let names = xkb::get_names(&x.conn, 0x0100, NameDetail::GROUP_NAMES)
-        .ok()
-        .and_then(|cookie| cookie.reply().ok());
-    let Some(names) = names else {
-        return Vec::new();
-    };
-    names
-        .value_list
-        .groups
-        .unwrap_or_default()
-        .into_iter()
-        .map(|atom| {
-            if atom == 0 {
-                String::new()
-            } else {
-                x.property_string(0, atom).ok().unwrap_or_default()
-            }
-        })
-        .collect()
-}
-
-fn current_group() -> usize {
-    let Ok(x) = X11Connection::connect() else {
-        return 0;
-    };
-    xkb::get_state(&x.conn, 0x0100)
+/// XKB requests are rejected with `BadAccess` until the client negotiates
+/// the extension version on its connection.
+fn xkb_ready(x: &X11Connection) -> bool {
+    xkb::use_extension(&x.conn, 1, 0)
         .ok()
         .and_then(|cookie| cookie.reply().ok())
-        .map(|reply| u8::from(reply.group) as usize)
-        .unwrap_or(0)
+        .is_some_and(|reply| reply.supported)
+}
+
+/// Core-keyboard XKB group names and the active layout group, fetched over a
+/// single negotiated connection. Group names are X atoms (`GetAtomName`), not
+/// window properties.
+fn xkb_state(x: &X11Connection) -> Option<(Vec<String>, usize)> {
+    if !xkb_ready(x) {
+        return None;
+    }
+    let group = xkb::get_state(&x.conn, 0x0100)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|reply| usize::from(u8::from(reply.group)))
+        .unwrap_or(0);
+    let names = xkb::get_names(&x.conn, 0x0100, NameDetail::GROUP_NAMES)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|reply| {
+            reply
+                .value_list
+                .groups
+                .unwrap_or_default()
+                .into_iter()
+                .map(|atom| {
+                    if atom == 0 {
+                        String::new()
+                    } else {
+                        x.conn
+                            .get_atom_name(atom)
+                            .ok()
+                            .and_then(|cookie| cookie.reply().ok())
+                            .map(|reply| String::from_utf8_lossy(&reply.name).into_owned())
+                            .unwrap_or_default()
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((names, group))
 }
 
 /// A two-letter country flag for the layout code, matching the set upstream
@@ -230,21 +239,31 @@ impl Keyboard {
     }
 
     pub fn current_layout() -> String {
-        let names = layout_names();
-        let group = current_group();
+        let Ok(x) = X11Connection::connect() else {
+            return String::new();
+        };
+        let Some((names, group)) = xkb_state(&x) else {
+            return String::new();
+        };
         names.get(group).cloned().unwrap_or_default()
     }
 
     pub fn update_inner(&mut self) {
-        let names = layout_names();
-        let (rule_layouts, rule_variants) = xkb_rules_layouts();
+        let x = X11Connection::connect().ok();
+        let (names, group) = x
+            .as_ref()
+            .and_then(xkb_state)
+            .unwrap_or_else(|| (Vec::new(), 0));
+        let (rule_layouts, rule_variants) = x
+            .as_ref()
+            .map(xkb_rules_layouts)
+            .unwrap_or_else(|| (Vec::new(), Vec::new()));
         let layout_count = names.len().max(rule_layouts.len());
         if self.hide_single_layout && layout_count <= 1 {
             self.label_base.base.event_box.set_visible(false);
             self.label_base.base.update();
             return;
         }
-        let group = current_group();
         let xkb_name = names.get(group).cloned().unwrap_or_default();
         let meta = xkb_layout_meta();
         let code = rule_layouts
@@ -366,21 +385,31 @@ impl IModule for Keyboard {
 
     fn do_action(&mut self, name: &str) {
         if name == "next_layout" {
-            // `XkbLatchGroup` cycles layouts; use the core XKB group control.
-            if let Ok(x) = X11Connection::connect() {
+            let Ok(x) = X11Connection::connect() else {
+                return;
+            };
+            let Some((names, group)) = xkb_state(&x) else {
+                return;
+            };
+            let (rule_layouts, _) = xkb_rules_layouts(&x);
+            let count = names.len().max(rule_layouts.len());
+            if count > 1 {
+                let next = (group + 1) % count;
                 let _ = xkb::latch_lock_state(
                     &x.conn,
                     0x0100,
                     ModMask::from(0u16),
                     ModMask::from(0u16),
-                    false,
-                    xkb::Group::from(0u8),
-                    ModMask::from(0u16),
                     true,
-                    1,
+                    xkb::Group::from(next as u8),
+                    ModMask::from(0u16),
+                    false,
+                    0,
                 );
                 let _ = x.conn.flush();
+                let _ = x.conn.sync();
             }
+            self.update_inner();
         }
     }
 }

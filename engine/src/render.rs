@@ -1422,28 +1422,32 @@ fn draw_graph(node: &Node, rect: LayoutRect, pixmap: &mut Pixmap, opacity: f32) 
 
     match graph.graph_type {
         GraphType::Line => {
-            // Filled area below the line (foreground at 30 % alpha).
-            let mut area = points.clone();
-            let first_x = points[0].0;
-            let last_x = points[points.len() - 1].0;
-            area.push((last_x, content.y + height));
-            area.push((first_x, content.y + height));
-            let mut closed = PathBuilder::new();
-            let mut iter = area.iter();
-            if let Some(&(first_x, first_y)) = iter.next() {
-                closed.move_to(first_x, first_y);
-                for &(x, y) in iter {
-                    closed.line_to(x, y);
-                }
-                closed.close();
-                if let Some(closed_path) = closed.finish() {
-                    pixmap.fill_path(
-                        &closed_path,
-                        &colored_paint(fg, 0.3, opacity),
-                        FillRule::Winding,
-                        Transform::identity(),
-                        None,
-                    );
+            // Filled area below the line (foreground at 30 % alpha). A
+            // single sample forms a zero-width polygon, which tiny-skia
+            // rejects as a degenerate fill; wait for a second sample.
+            if points.len() >= 2 {
+                let mut area = points.clone();
+                let first_x = points[0].0;
+                let last_x = points[points.len() - 1].0;
+                area.push((last_x, content.y + height));
+                area.push((first_x, content.y + height));
+                let mut closed = PathBuilder::new();
+                let mut iter = area.iter();
+                if let Some(&(first_x, first_y)) = iter.next() {
+                    closed.move_to(first_x, first_y);
+                    for &(x, y) in iter {
+                        closed.line_to(x, y);
+                    }
+                    closed.close();
+                    if let Some(closed_path) = closed.finish() {
+                        pixmap.fill_path(
+                            &closed_path,
+                            &colored_paint(fg, 0.3, opacity),
+                            FillRule::Winding,
+                            Transform::identity(),
+                            None,
+                        );
+                    }
                 }
             }
             if let Some(path) = segment_path(&points) {

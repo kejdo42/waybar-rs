@@ -12,11 +12,33 @@ pub use wayland::WaylandLayerConfig;
 pub enum UiEvent {
     Expose,
     Resize(u32, u32),
-    PointerMove { x: f64, y: f64 },
+    PointerMove {
+        x: f64,
+        y: f64,
+    },
     PointerLeave,
-    ButtonPress { button: u32, x: f64, y: f64 },
-    ButtonRelease { button: u32, x: f64, y: f64 },
-    Scroll { dx: f64, dy: f64, x: f64, y: f64 },
+    ButtonPress {
+        button: u32,
+        x: f64,
+        y: f64,
+    },
+    ButtonRelease {
+        button: u32,
+        x: f64,
+        y: f64,
+    },
+    Scroll {
+        dx: f64,
+        dy: f64,
+        x: f64,
+        y: f64,
+    },
+    /// Normalized keysym (X11 keysym numbering); Wayland backends translate
+    /// their compositor keycode to the matching keysym when keyboard input is
+    /// available.
+    KeyPress {
+        keysym: u32,
+    },
     Close,
 }
 
@@ -43,6 +65,10 @@ pub trait Surface {
     fn is_mapped(&self) -> bool;
     fn grab_pointer(&self) -> bool;
     fn ungrab_pointer(&mut self);
+    fn grab_keyboard(&self) -> bool {
+        false
+    }
+    fn ungrab_keyboard(&mut self) {}
     fn set_strut(&mut self, strut: [u32; 4], partial: [u32; 12]);
     fn set_input_passthrough(&mut self, passthrough: bool);
     fn set_stack_above(&mut self, above: bool);

@@ -48,19 +48,29 @@ pub fn parse_stylesheet(css: &str) -> Vec<StyleRule> {
 
     while let Some(open) = rest.find('{') {
         let prelude = rest[..open].trim();
+        let selector_text = prelude_selector(prelude);
+        if selector_text.is_empty() {
+            // Malformed input such as stray `{` prefixes can balance against
+            // synthesized closing braces and swallow every later rule. A
+            // brace with no selector cannot start a rule; step past just it
+            // and keep scanning inside.
+            rest = &rest[open + 1..];
+            continue;
+        }
         let Some(close) = matching_brace(rest, open) else {
-            break;
+            // A stray/unclosed `{` earlier in the stylesheet must not discard
+            // every valid rule that follows it. Skip just this brace and keep
+            // scanning for the next balanced block.
+            rest = &rest[open + 1..];
+            continue;
         };
         let declarations_text = &rest[open + 1..close];
 
-        let selector_text = prelude_selector(prelude);
-        if !selector_text.is_empty()
-            && let Ok(selectors) = SelectorList::parse(
-                &WaybarParser,
-                &mut CssParser::new(selector_text),
-                ParseRelative::No,
-            )
-        {
+        if let Ok(selectors) = SelectorList::parse(
+            &WaybarParser,
+            &mut CssParser::new(selector_text),
+            ParseRelative::No,
+        ) {
             rules.push(StyleRule {
                 selectors,
                 declarations: parse_declarations(declarations_text),
@@ -87,7 +97,11 @@ fn prelude_selector(prelude: &str) -> &str {
         text = tail;
         break;
     }
-    text.trim()
+    let mut text = text.trim();
+    while let Some(stripped) = text.strip_prefix('}') {
+        text = stripped.trim_start();
+    }
+    text
 }
 
 fn strip_comments(css: &str) -> String {
@@ -768,6 +782,31 @@ mod tests {
         assert!(keyframes.get("élan").is_some());
         assert!(keyframes.get("spin").is_some());
         assert!(keyframes.get("disabled").is_none());
+    }
+
+    #[test]
+    fn malformed_css_preprocessor_keeps_following_rules() {
+        let css = "{{{ bad css : ; color: nope; }\nwindow#waybar { background: #123456; color: #ffffff; }\n#clock { padding: 0 8px; } /* unclosed";
+        let processed =
+            crate::css::preprocess::preprocess(css, std::path::Path::new(".")).expect("preprocess");
+        let rules = parse_stylesheet(&processed);
+        assert_eq!(rules.len(), 2, "processed={processed:?}");
+    }
+
+    #[test]
+    fn malformed_blocks_do_not_drop_following_rules() {
+        let css = "{{{ bad css : ; color: nope; }\nwindow#waybar { background: #123456; color: #ffffff; }\n#clock { padding: 0 8px; } /* unclosed";
+        let rules = parse_stylesheet(css);
+        assert_eq!(rules.len(), 2);
+        let (dom, root, child) = sample();
+        let mut matcher = Matcher::new();
+        let root_style = cascade(&dom, &rules, &mut matcher, root, None);
+        assert_eq!(
+            root_style.background_color,
+            crate::css::color::Rgba::from_rgba8(0x12, 0x34, 0x56, 255)
+        );
+        let child_style = cascade(&dom, &rules, &mut matcher, child, Some(&root_style));
+        assert_eq!(child_style.padding.left, 8.0);
     }
 
     #[test]

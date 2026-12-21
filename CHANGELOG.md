@@ -3,6 +3,32 @@
 All notable changes to waybar-rs are documented here. This project follows
 semantic versioning once public releases begin.
 
+## [Unreleased]
+
+### Fixed
+- X11 output geometry changes (RandR mode/CRTC updates) now resize existing
+  bars, reapply monitor bounds and refresh EWMH struts instead of leaving
+  stale windows behind.
+- X11 `window` validates `_NET_ACTIVE_WINDOW` against `_NET_CLIENT_LIST` and
+  window types, so a stale active-window hint after the last client closes no
+  longer leaves the module stuck in a solo/active state.
+- X11 `wlr/taskbar` minimize requests now synchronize the short-lived X11
+  connection before closing, ensuring the window manager receives the EWMH
+  request reliably.
+- X11 keyboard/language module negotiates XKB 1.0 on its connection, resolves
+  group-name atoms with `GetAtomName`, tracks external layout switches and
+  supports `next_layout` through locked XKB group cycling.
+- Label layout overflow checks include text natural size plus CSS padding and
+  borders, fixing blank or clipped labels in bars with large label padding.
+- CSS parsing recovers valid rules after malformed or unclosed blocks instead
+  of discarding the rest of the stylesheet.
+- Popup menus dismiss on Escape on both backends: X11 grabs the keyboard while
+  a menu is visible and releases it on every close path, while Wayland binds
+  `wl_keyboard` and enables exclusive keyboard interactivity only for a mapped
+  menu surface.
+- Line graphs skip the degenerate single-sample area fill, avoiding repeated
+  tiny-skia warnings during startup/refresh.
+
 ## [0.3.0] - 2026-12-21
 
 ### Added

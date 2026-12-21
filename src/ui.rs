@@ -32,7 +32,7 @@ use waybar_engine::surface::wayland::{
 };
 use waybar_engine::surface::x11::X11Surface;
 use waybar_engine::surface::{Surface, UiEvent};
-use waybar_engine::text::TextEngine;
+use waybar_engine::text::{FontSpec, TextEngine};
 
 pub use glib;
 
@@ -512,11 +512,16 @@ impl UiDoc {
     }
 
     /// Returns thickness growth needed when laid-out content overflows the
-    /// current surface (vertical width, horizontal height). Cheap scan over
-    /// existing layout rectangles; no extra layout pass.
+    /// current surface (vertical width, horizontal height). Scans existing
+    /// layout rectangles and also checks text leaves whose content box was
+    /// squeezed by padding/borders: Taffy can shrink a label to the surface
+    /// size even when its line box plus padding needs more room, which would
+    /// otherwise leave the text clipped or completely undrawn.
     pub fn content_overflow(&self) -> (Option<u32>, Option<u32>) {
         let state = self.state.borrow();
         let (surface_w, surface_h) = state.size;
+        let text = Rc::clone(&state.text);
+        let mut text = text.borrow_mut();
         let mut max_right = 0.0f32;
         let mut max_bottom = 0.0f32;
         for id in state.dom.traverse() {
@@ -529,6 +534,42 @@ impl UiDoc {
             if let Some(rect) = node.layout {
                 max_right = max_right.max(rect.x + rect.width);
                 max_bottom = max_bottom.max(rect.y + rect.height);
+                if !node.text.is_empty()
+                    && node.style.font_size.is_finite()
+                    && node.style.font_size > 0.0
+                {
+                    let font = FontSpec::from_style(&node.style);
+                    let (mut natural_w, mut natural_h) = if node.markup {
+                        text.measure_markup_styled(
+                            &node.text,
+                            node.style.font_size,
+                            100_000.0,
+                            &font,
+                        )
+                    } else {
+                        text.measure_styled(&node.text, node.style.font_size, 100_000.0, &font)
+                    };
+                    if node.fit_height {
+                        natural_h = natural_h.min(node.style.font_size * 1.2);
+                    }
+                    if matches!(node.rotate, 90 | 270) {
+                        std::mem::swap(&mut natural_w, &mut natural_h);
+                    }
+                    let borders = node.style.border_widths();
+                    let padding = node.style.padding;
+                    let required_w =
+                        natural_w + borders.left + borders.right + padding.left + padding.right;
+                    let required_h =
+                        natural_h + borders.top + borders.bottom + padding.top + padding.bottom;
+                    // Ellipsized/shrink-to-height labels are allowed to trade
+                    // text for space instead of growing the dock forever.
+                    if !node.ellipsize && !node.fit_height && node.max_width_chars.is_none() {
+                        max_right = max_right.max(rect.x + required_w);
+                    }
+                    if !node.fit_height {
+                        max_bottom = max_bottom.max(rect.y + required_h);
+                    }
+                }
             }
         }
         let need_w = (max_right > surface_w as f32 + 0.5).then(|| max_right.ceil() as u32);
@@ -588,6 +629,14 @@ impl UiDoc {
             .surface
             .as_ref()
             .is_some_and(|surface| surface.grab_pointer())
+    }
+
+    pub fn grab_keyboard(&self) -> bool {
+        self.state
+            .borrow()
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.grab_keyboard())
     }
 
     /// Presents the already-rendered frame without re-laying out or painting;
@@ -988,6 +1037,7 @@ impl UiDoc {
             UiEvent::Scroll { dx, dy, x, y } => {
                 self.handle_scroll(dx as f32, dy as f32, x as f32, y as f32)
             }
+            UiEvent::KeyPress { keysym } => self.handle_key_press(keysym),
             UiEvent::Close => {}
         }
     }
@@ -1517,6 +1567,7 @@ impl UiDoc {
         if wayland {
             if let Some(surface) = state.surface.as_mut() {
                 surface.ungrab_pointer();
+                surface.ungrab_keyboard();
                 surface.set_visible(false);
             }
         } else {
@@ -1524,7 +1575,31 @@ impl UiDoc {
             state.window_origin = (offscreen_x, offscreen_y);
             if let Some(surface) = state.surface.as_mut() {
                 surface.ungrab_pointer();
+                surface.ungrab_keyboard();
                 surface.set_position(offscreen_x, offscreen_y);
+            }
+        }
+    }
+
+    fn handle_key_press(self: &Rc<Self>, keysym: u32) {
+        const XKB_KEY_ESCAPE: u32 = 0xff1b;
+        if keysym != XKB_KEY_ESCAPE {
+            return;
+        }
+        let owner = self
+            .state
+            .borrow()
+            .popup_owner
+            .as_ref()
+            .and_then(Weak::upgrade);
+        match owner {
+            Some(owner) => {
+                owner.dismiss_menu();
+                owner.dismiss_tooltip();
+            }
+            None => {
+                self.dismiss_menu();
+                self.dismiss_tooltip();
             }
         }
     }
@@ -1572,6 +1647,7 @@ impl UiDoc {
             };
             if visible {
                 let _ = popup.grab_pointer();
+                let _ = popup.grab_keyboard();
             }
         }
         // Popup documents delegate persistent-menu state to their owner.
@@ -1665,6 +1741,7 @@ impl UiDoc {
                 output_name: (!output_name.is_empty()).then_some(output_name),
                 namespace: title.to_string(),
                 input_passthrough,
+                keyboard_interactivity: tag == "menu",
             };
             return match WaylandSurface::new_with_options(options) {
                 Ok(surface) => {
@@ -2199,6 +2276,7 @@ impl UiDoc {
         let offscreen = popup_offscreen_origin(screen);
         popup.show_popup_at(offscreen, (x as i32, y as i32), width, height);
         let _ = popup.grab_pointer();
+        let _ = popup.grab_keyboard();
     }
 
     pub fn resolve_icon(&self, name: &str) -> Option<(ImageSource, bool)> {

@@ -116,7 +116,20 @@ impl Window {
         let Ok(x) = X11Connection::connect() else {
             return;
         };
-        let active = ewmh::active_window(&x);
+        // Openbox (and other EWMH WMs) can leave `_NET_ACTIVE_WINDOW` pointing
+        // at a destroyed client after the last window closes. Only accept an
+        // active window that is still present in `_NET_CLIENT_LIST` and is a
+        // normal taskbar window; otherwise the bar would stay in "solo" mode.
+        let clients = ewmh::client_list(&x);
+        let raw_active = ewmh::active_window(&x);
+        let active = if raw_active != 0
+            && clients.contains(&raw_active)
+            && ewmh::is_taskbar_window(&x, raw_active)
+        {
+            raw_active
+        } else {
+            0
+        };
         let (title, app_id, class) = if active == 0 {
             (String::new(), String::new(), String::new())
         } else {
@@ -135,7 +148,7 @@ impl Window {
         // floating-only windows.
         let current_desktop = ewmh::current_desktop(&x);
         let mut window_count = 0usize;
-        for window in ewmh::client_list(&x) {
+        for window in clients {
             if window == 0 || !ewmh::is_taskbar_window(&x, window) {
                 continue;
             }

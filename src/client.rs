@@ -219,9 +219,26 @@ impl Client {
         }
 
         let mut to_add = Vec::new();
+        let mut updated = Vec::new();
         for output in outputs {
-            if !self.bars.iter().any(|b| b.output.name == output.name) {
+            if let Some(index) = self.bars.iter().position(|b| b.output.name == output.name) {
+                let current = &self.bars[index].output;
+                if current.width != output.width
+                    || current.height != output.height
+                    || current.x != output.x
+                    || current.y != output.y
+                    || current.root_width != output.root_width
+                    || current.root_height != output.root_height
+                {
+                    updated.push((index, output));
+                }
+            } else {
                 to_add.push(output);
+            }
+        }
+        for (index, output) in updated {
+            if let Some(bar) = self.bars.get_mut(index) {
+                bar.update_output(output);
             }
         }
         for output in to_add {
